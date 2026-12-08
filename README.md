@@ -1,0 +1,88 @@
+# mdpreview
+
+A live preview of a markdown file in your browser, rendered by [pandoc](https://pandoc.org), with math. Every
+time you save the file, the page reloads and keeps its scroll position.
+
+It exists for documents heavy with LaTeX math, where most markdown previewers fall short: pandoc parses the
+math, and MathJax typesets it.
+
+## Requirements
+
+- Python 3.11 or later. mdpreview uses only the standard library.
+- `pandoc` on your PATH.
+- An internet connection: MathJax loads from its CDN.
+
+## Install
+
+mdpreview does the rendering with pandoc, so install `pandoc` first and make sure it is on your PATH:
+
+```sh
+sudo apt install pandoc      # Debian, Ubuntu
+sudo dnf install pandoc      # Fedora
+brew install pandoc          # macOS
+```
+
+For other systems, see [pandoc's installation page](https://pandoc.org/installing.html).
+
+Then install mdpreview from GitHub:
+
+```sh
+uv tool install git+https://github.com/bvdeenen/mdpreview
+# or: pipx install git+https://github.com/bvdeenen/mdpreview
+```
+
+From a local checkout, `uv tool install .` does the same.
+
+## Run
+
+```sh
+mdpreview notes.md --open
+```
+
+Without installing it, from a checkout:
+
+```sh
+uv run --project path/to/mdpreview mdpreview notes.md --open
+python -m mdpreview notes.md   # with src/ on PYTHONPATH
+```
+
+The page is served at `http://127.0.0.1:8060/notes.html`. Ctrl+C stops the server.
+
+## What it does
+
+- **Renders** the file with `pandoc -f gfm -t html5 -s --mathjax` to stdout. Nothing is written beside the file.
+- **Watches** the file every quarter second. It also watches every sibling `.md` page you open through a link,
+  and the stylesheet, Lua filters and included HTML. A changed page is rendered again at once.
+- **Reloads** through a server-sent event. Each page listens for its own changes; a change to the stylesheet, a
+  filter or an include reloads every page. The page comes back to where you were reading once MathJax has typeset.
+- **Follows links** between pages. The default Lua filter turns `other.md#part` into `other.html#part`, which the
+  server renders on demand.
+- **Shows pandoc's errors** in the page itself. The next good render replaces them.
+- **Fits wide equations**: a display equation wider than the column is scaled down to fit.
+- **Stays local**: it listens on 127.0.0.1 only, and serves only files under the previewed file's folder.
+
+## Options
+
+| option | default | what it does |
+| -- | -- | -- |
+| `--port N` | 8060 | the port on 127.0.0.1 |
+| `--open` | | opens the page in your default browser |
+| `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
+| `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
+| `--lua-filter FILE` | the link filter | a pandoc Lua filter; given once or more, it replaces the default |
+| `--include-after-body FILE` | the equation fitting | HTML after the body; given once or more, it replaces the default |
+
+To keep the defaults beside your own filter or include, pass the default's file as well: they are in
+`src/mdpreview/assets/`.
+
+## Development
+
+```sh
+uv run pytest
+```
+
+The tests start the server on a free port, and are skipped where pandoc is missing.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

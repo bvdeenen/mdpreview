@@ -1,0 +1,250 @@
+"""A live preview of a markdown file in the browser, rendered by pandoc, reloaded on every save.
+
+- The file is rendered by pandoc to a standalone HTML5 page with MathJax. pandoc writes to stdout: nothing is
+  written beside the file.
+- The file, every sibling .md page a link has opened, the stylesheet, the Lua filters and the included HTML are
+  watched. On a change the page is rendered again, and every browser showing it reloads through a server-sent
+  event, keeping its scroll position. A change to the stylesheet, a filter or an include reloads every page.
+- A pandoc error is shown in the page itself; the next good render replaces it.
+- Served on 127.0.0.1 only, and only files under the watched file's folder.
+"""
+
+import argparse
+import html
+import queue
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+ASSETS = Path(str(files("mdpreview") / "assets"))
+POLL_S = 0.25  # how often the watched files are checked
+KEEPALIVE_S = 15  # a comment on every event stream, so a closed browser is noticed
+OWN = "/_mdpreview/"  # the server's own paths, apart from the files it serves
+TYPES = {".css": "text/css", ".gif": "image/gif", ".jpeg": "image/jpeg", ".jpg": "image/jpeg",
+         ".js": "text/javascript", ".pdf": "application/pdf", ".png": "image/png", ".svg": "image/svg+xml",
+         ".webp": "image/webp"}
+
+# The hook added to every page: reload on an event for this page, and come back to where the reader was. MathJax
+# lays the page out late, so the scroll is restored once it has typeset.
+RELOAD = """<script>
+(() => {
+  const page = location.pathname, key = 'mdpreview-scroll:' + page;
+  const back = () => { const y = sessionStorage.getItem(key); if (y !== null) window.scrollTo(0, +y); };
+  window.addEventListener('load', () => (window.MathJax?.startup?.promise ?? Promise.resolve()).then(back));
+  const events = new EventSource('%sevents?page=' + encodeURIComponent(page));
+  events.addEventListener('reload', () => { sessionStorage.setItem(key, window.scrollY); location.reload(); });
+})();
+</script>
+""" % OWN
+
+
+@dataclass
+class Options:
+    """How pandoc renders a page: the input format, the stylesheet, the Lua filters and the HTML after the body."""
+
+    source_format: str = "gfm"
+    css: Path = ASSETS / "style.css"
+    lua_filters: list[Path] = field(default_factory=lambda: [ASSETS / "md-links.lua"])
+    after_body: list[Path] = field(default_factory=lambda: [ASSETS / "fit-math.html"])
+
+    def assets(self):
+        return [self.css, *self.lua_filters, *self.after_body]
+
+
+class Pages:
+    """The rendered pages, by their markdown file; one is rendered again when it or an asset changes."""
+
+    def __init__(self, root, options):
+        self.root, self.options = root, options
+        self.lock = threading.Lock()
+        self.pages = {}  # markdown path -> (the modification times it was rendered from, html)
+        self.listeners = set()  # (page path, queue)
+
+    def stamp(self, md):
+        return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in [md, *self.options.assets()])
+
+    def url(self, md):
+        return "/" + md.relative_to(self.root).with_suffix(".html").as_posix()
+
+    def render(self, md):
+        o = self.options
+        cmd = ["pandoc", "-f", o.source_format, "-t", "html5", "-s", "--mathjax", "-c", OWN + "style.css",
+               *(f"--include-after-body={p}" for p in o.after_body),
+               *(f"--lua-filter={p}" for p in o.lua_filters),
+               f"--metadata=pagetitle:{md.stem}", str(md)]
+        try:
+            done = subprocess.run(cmd, capture_output=True, text=True)
+        except FileNotFoundError:
+            return self.failed(md, "pandoc is not on the PATH")
+        if done.returncode != 0:
+            return self.failed(md, done.stderr)
+        page = done.stdout
+        at = page.rfind("</body>")
+        return page[:at] + RELOAD + page[at:] if at >= 0 else page + RELOAD
+
+    def failed(self, md, why):
+        name = html.escape(md.name)
+        return (f"<!DOCTYPE html><meta charset='utf-8'><title>{name}: pandoc failed</title>"
+                f"<h1>pandoc failed on {name}</h1><pre>{html.escape(why)}</pre>{RELOAD}")
+
+    def get(self, md):
+        stamp = self.stamp(md)
+        with self.lock:
+            known = self.pages.get(md)
+        if known and known[0] == stamp:
+            return known[1]
+        page = self.render(md)
+        with self.lock:
+            self.pages[md] = (stamp, page)
+        return page
+
+    def check(self):
+        # render every changed page again, then tell its browsers to reload: all of them where an asset changed
+        with self.lock:
+            known = dict(self.pages)
+        for md, (stamp, _) in known.items():
+            now = self.stamp(md)
+            if now != stamp:
+                self.get(md)
+                print(f"{time.strftime('%H:%M:%S')} rendered {md.name}", flush=True)
+                self.tell(None if now[1:] != stamp[1:] else self.url(md))
+
+    def watch(self):
+        while True:
+            time.sleep(POLL_S)
+            self.check()
+
+    def tell(self, page):
+        with self.lock:
+            for wants, q in self.listeners:
+                if page is None or wants == page:
+                    q.put("reload")
+
+
+def handler(pages, main):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):  # quiet: only renders are printed
+            pass
+
+        def send(self, body, kind, status=HTTPStatus.OK):
+            data = body.encode() if isinstance(body, str) else body
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            url = urlparse(self.path)
+            path = unquote(url.path)
+            if path == "/":
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", pages.url(main))
+                self.end_headers()
+            elif path == OWN + "events":
+                self.events(parse_qs(url.query).get("page", [""])[0])
+            elif path == OWN + "style.css":
+                self.send(pages.options.css.read_bytes(), "text/css; charset=utf-8")
+            elif path.endswith(".html") and (md := self.inside(path[:-5] + ".md")) and md.is_file():
+                self.send(pages.get(md), "text/html; charset=utf-8")
+            elif (file := self.inside(path)) and file.is_file():  # an image or another file beside the page
+                self.send(file.read_bytes(), TYPES.get(file.suffix.lower(), "application/octet-stream"))
+            else:
+                self.send("not found", "text/plain; charset=utf-8", HTTPStatus.NOT_FOUND)
+
+        def inside(self, path):
+            # a path under the watched file's folder, never outside it
+            file = (pages.root / path.lstrip("/")).resolve()
+            return file if file.is_relative_to(pages.root) else None
+
+        def events(self, page):
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            listener = (page, queue.Queue())
+            with pages.lock:
+                pages.listeners.add(listener)
+            try:
+                self.wfile.write(b": connected\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        self.wfile.write(f"event: {listener[1].get(timeout=KEEPALIVE_S)}\ndata:\n\n".encode())
+                    except queue.Empty:
+                        self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                with pages.lock:
+                    pages.listeners.discard(listener)
+
+    return Handler
+
+
+def serve(md, options=None, port=0):
+    """A server for the file, its first render done and its files watched; call serve_forever on it."""
+    md = Path(md).resolve()
+    pages = Pages(md.parent, options or Options())
+    pages.get(md)
+    threading.Thread(target=pages.watch, daemon=True).start()
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler(pages, md))
+    server.daemon_threads = True
+    server.pages = pages
+    return server
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="mdpreview", description="A live preview of a markdown file, rendered by pandoc, reloaded on every save.")
+    parser.add_argument("file", type=Path, help="the markdown file to preview")
+    parser.add_argument("--port", type=int, default=8060, help="the port on 127.0.0.1 (default 8060)")
+    parser.add_argument("--open", action="store_true", help="open the page in the default browser")
+    parser.add_argument("--from", dest="source_format", default="gfm",
+                        help="pandoc's input format (default gfm)")
+    parser.add_argument("--css", type=Path, help="a stylesheet in place of the default one")
+    parser.add_argument("--lua-filter", type=Path, action="append",
+                        help="a pandoc Lua filter; given once or more, it replaces the default link filter")
+    parser.add_argument("--include-after-body", type=Path, action="append",
+                        help="HTML added after the body; given once or more, it replaces the default math fitting")
+    args = parser.parse_args(argv)
+
+    if not args.file.is_file():
+        sys.exit(f"mdpreview: no such file: {args.file}")
+    options = Options(source_format=args.source_format)
+    if args.css:
+        options.css = args.css.resolve()
+    if args.lua_filter:
+        options.lua_filters = [p.resolve() for p in args.lua_filter]
+    if args.include_after_body:
+        options.after_body = [p.resolve() for p in args.include_after_body]
+    missing = [p for p in options.assets() if not p.is_file()]
+    if missing:
+        sys.exit(f"mdpreview: no such file: {missing[0]}")
+
+    try:
+        server = serve(args.file, options, args.port)
+    except OSError as e:
+        sys.exit(f"mdpreview: cannot serve on port {args.port}: {e.strerror}")
+    url = f"http://127.0.0.1:{server.server_address[1]}{server.pages.url(args.file.resolve())}"
+    print(f"previewing {args.file.name} at {url} (Ctrl+C stops)", flush=True)
+    if args.open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

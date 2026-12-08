@@ -1,0 +1,86 @@
+"""The render and the server: a page with math and the reload hook, siblings by link, nothing outside the folder,
+and a reload told to the browsers of the page that changed alone."""
+
+import shutil
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from mdpreview.server import OWN, Options, serve
+
+pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc is not on the PATH")
+
+
+@pytest.fixture
+def site(tmp_path):
+    (tmp_path / "main.md").write_text("# Main\n\nInline $E = mc^2$, and see [the other](other.md#part).\n")
+    (tmp_path / "other.md").write_text("# Other\n\n## Part\n")
+    (tmp_path / "picture.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    server = serve(tmp_path / "main.md")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield tmp_path, f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def get(url):
+    with urllib.request.urlopen(url, timeout=5) as r:
+        return r.status, r.headers.get("Content-Type"), r.read().decode()
+
+
+def test_the_page_has_its_math_its_style_its_link_and_the_hook(site):
+    _, base = site
+    status, kind, page = get(base + "/")  # redirected to /main.html
+    assert status == 200 and kind.startswith("text/html")
+    assert 'class="math inline"' in page and "mathjax" in page.lower()
+    assert f'href="{OWN}style.css"' in page and 'href="other.html#part"' in page
+    assert "EventSource" in page and page.index("EventSource") < page.index("</body>")
+    assert get(base + OWN + "style.css")[1].startswith("text/css")
+
+
+def test_a_sibling_page_and_a_file_beside_it_are_served(site):
+    _, base = site
+    assert "<h2 id=\"part\">Part</h2>" in get(base + "/other.html")[2]
+    assert get(base + "/picture.svg")[1] == "image/svg+xml"
+
+
+def test_nothing_outside_the_folder_is_served(site):
+    _, base = site
+    for path in ("/../secret.md", "/%2e%2e/secret.html", "/missing.html"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            get(base + path)
+        assert e.value.code == 404
+
+
+def test_a_change_reloads_the_browsers_of_that_page_alone(site):
+    folder, base = site
+    get(base + "/other.html")  # watched from here on
+    heard = {}
+
+    def listen(page):
+        with urllib.request.urlopen(f"{base}{OWN}events?page=/{page}", timeout=5) as r:
+            r.readline(), r.readline()  # ": connected"
+            try:
+                heard[page] = r.readline().decode().strip()
+            except TimeoutError:
+                heard[page] = None
+
+    threads = [threading.Thread(target=listen, args=(p,)) for p in ("main.html", "other.html")]
+    for t in threads:
+        t.start()
+    time.sleep(0.5)
+    (folder / "main.md").write_text("# Main, edited\n")
+    for t in threads:
+        t.join()
+    assert heard == {"main.html": "event: reload", "other.html": None}
+    assert "Main, edited" in get(base + "/main.html")[2]
+
+
+def test_a_pandoc_error_is_shown_in_the_page(tmp_path):
+    (tmp_path / "main.md").write_text("# Main\n")
+    server = serve(tmp_path / "main.md", Options(source_format="no-such-format"))
+    page = server.pages.get(tmp_path / "main.md")
+    server.server_close()
+    assert "pandoc failed" in page and "EventSource" in page

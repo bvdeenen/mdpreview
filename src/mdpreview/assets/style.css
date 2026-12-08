@@ -1,0 +1,18 @@
+/* mdpreview's default look: a readable column on screen, light or dark as the system is. */
+:root { color-scheme: light dark; --rule: #bbb; --code: rgba(127, 127, 127, 0.12); }
+body {
+  max-width: 50em; margin: 2em auto; padding: 0 1.5em;
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+h1, h2, h3, h4 { line-height: 1.25; margin-top: 1.6em; }
+a { color: #2f6fdb; }
+code, pre { font: 0.9em/1.45 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+code { background: var(--code); padding: 0.1em 0.3em; border-radius: 3px; }
+pre { background: var(--code); padding: 0.8em 1em; overflow-x: auto; border-radius: 4px; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; margin: 1em 0; font-size: 0.95em; }
+th, td { border: 1px solid var(--rule); padding: 0.3em 0.6em; vertical-align: top; }
+blockquote { margin: 1em 0; padding: 0 1em; border-left: 3px solid var(--rule); color: GrayText; }
+img { max-width: 100%; }
+mjx-container[display="true"] { overflow: visible !important; }
+@media print { body { max-width: none; margin: 0; } table, mjx-container { break-inside: avoid; } }

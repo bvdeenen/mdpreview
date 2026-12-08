@@ -1,0 +1,14 @@
+<script>
+// A display equation wider than the column is scaled down until it fits: no scrollbars, on screen or on paper.
+function fitMath() {
+  document.querySelectorAll('mjx-container[display="true"]').forEach(m => {
+    if (m.dataset.fs === undefined) m.dataset.fs = m.style.fontSize || '100%';
+    m.style.fontSize = m.dataset.fs;
+    const math = m.querySelector('mjx-math'), room = m.clientWidth, wide = math.getBoundingClientRect().width;
+    if (wide > room) m.style.fontSize = `calc(${m.dataset.fs} * ${(0.99 * room / wide).toFixed(4)})`;
+  });
+}
+window.addEventListener('load', () => window.MathJax?.startup?.promise.then(fitMath));
+window.addEventListener('resize', fitMath);
+window.addEventListener('beforeprint', fitMath);
+</script>
