@@ -252,6 +252,14 @@ def serve(md, options=None, port=0, fallback=False):
     return server
 
 
+def open_browser(url):
+    """Open the page with xdg-open; where there is none, as on a Mac, with Python's own webbrowser module."""
+    try:
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        webbrowser.open(url)
+
+
 def stop_when_deserted(server, grace=GRACE_S):
     """Shut the server down once a browser has come and every browser has been gone for the grace time."""
 
@@ -270,7 +278,7 @@ def main(argv=None):
     parser.add_argument("file", type=Path, help="the markdown file to preview")
     parser.add_argument("--port", type=int,
                         help=f"the port on 127.0.0.1 (default {DEFAULT_PORT}, or a free one if that is taken)")
-    parser.add_argument("--open", action="store_true", help="open the page in the default browser")
+    parser.add_argument("--open", action="store_true", help=argparse.SUPPRESS)  # the old flag: now the default
     parser.add_argument("--keep-running", action="store_true",
                         help="keep serving after the last browser showing the page has closed")
     parser.add_argument("--from", dest="source_format", default="gfm",
@@ -302,8 +310,7 @@ def main(argv=None):
         sys.exit(f"mdpreview: cannot serve on port {port}: {e.strerror}")
     url = f"http://127.0.0.1:{server.server_address[1]}{server.pages.url(args.file.resolve())}"
     print(f"previewing {args.file.name} at {url} (Ctrl+C stops)", flush=True)
-    if args.open:
-        webbrowser.open(url)
+    open_browser(url)
     if not args.keep_running:
         stop_when_deserted(server)
     try:

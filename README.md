@@ -36,18 +36,18 @@ From a local checkout, `uv tool install .` does the same.
 ## Run
 
 ```sh
-mdpreview notes.md --open
+mdpreview notes.md
 ```
 
 Without installing it, from a checkout:
 
 ```sh
-uv run --project path/to/mdpreview mdpreview notes.md --open
+uv run --project path/to/mdpreview mdpreview notes.md
 python -m mdpreview notes.md   # with src/ on PYTHONPATH
 ```
 
-The page is served at `http://127.0.0.1:8060/notes.html`. If port 8060 is taken, mdpreview takes the
-next free one and prints the URL it serves on. Ctrl+C stops the server.
+The page is served at `http://127.0.0.1:8060/notes.html`, and opened in your default browser. If port 8060
+is taken, mdpreview takes the next free one and prints the URL it serves on. Ctrl+C stops the server.
 
 Once a browser has opened the page, the server also stops by itself a few seconds after the last browser tab
 showing it has closed. A reload or a link to another page reconnects well within that time. Pass `--keep-running`
@@ -71,7 +71,6 @@ to keep it serving.
 | option | default | what it does |
 | -- | -- | -- |
 | `--port N` | 8060, or the next free port | the port on 127.0.0.1; a port given here must be free |
-| `--open` | | opens the page in your default browser |
 | `--keep-running` | | keeps serving after the last browser tab has closed |
 | `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
