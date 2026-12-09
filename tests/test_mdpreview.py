@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from mdpreview.server import OWN, Options, serve
+from mdpreview.server import OWN, Options, serve, stop_when_deserted
 
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc is not on the PATH")
 
@@ -84,3 +84,21 @@ def test_a_pandoc_error_is_shown_in_the_page(tmp_path):
     page = server.pages.get(tmp_path / "main.md")
     server.server_close()
     assert "pandoc failed" in page and "EventSource" in page
+
+
+def test_the_server_stops_once_the_browser_has_gone(tmp_path):
+    (tmp_path / "main.md").write_text("# Main\n")
+    server = serve(tmp_path / "main.md")
+    stop_when_deserted(server, grace=0.5)
+    running = threading.Thread(target=server.serve_forever, daemon=True)
+    running.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    time.sleep(1)
+    assert running.is_alive()  # no browser has come yet
+    with urllib.request.urlopen(f"{base}{OWN}events?page=/main.html", timeout=5) as r:
+        r.readline()
+        time.sleep(1)
+        assert running.is_alive()  # a browser is listening
+    running.join(timeout=5)  # the browser closed
+    server.server_close()
+    assert not running.is_alive()

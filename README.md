@@ -49,6 +49,10 @@ python -m mdpreview notes.md   # with src/ on PYTHONPATH
 The page is served at `http://127.0.0.1:8060/notes.html`. If port 8060 is taken, mdpreview takes the
 next free one and prints the URL it serves on. Ctrl+C stops the server.
 
+Once a browser has opened the page, the server also stops by itself a few seconds after the last browser tab
+showing it has closed. A reload or a link to another page reconnects well within that time. Pass `--keep-running`
+to keep it serving.
+
 ## What it does
 
 - **Renders** the file with `pandoc -f gfm -t html5 -s --mathjax` to stdout. Nothing is written beside the file.
@@ -68,6 +72,7 @@ next free one and prints the URL it serves on. Ctrl+C stops the server.
 | -- | -- | -- |
 | `--port N` | 8060, or the next free port | the port on 127.0.0.1; a port given here must be free |
 | `--open` | | opens the page in your default browser |
+| `--keep-running` | | keeps serving after the last browser tab has closed |
 | `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
 | `--lua-filter FILE` | the link filter | a pandoc Lua filter; given once or more, it replaces the default |

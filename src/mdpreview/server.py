@@ -7,12 +7,16 @@
   event, keeping its scroll position. A change to the stylesheet, a filter or an include reloads every page.
 - A pandoc error is shown in the page itself; the next good render replaces it.
 - Served on 127.0.0.1 only, and only files under the watched file's folder.
+- Once a browser has connected, the server stops a few seconds after the last one has gone, unless told to keep
+  running. A reload or a link to another page reconnects well within that time.
 """
 
 import argparse
 import errno
 import html
 import queue
+import select
+import socket
 import subprocess
 import sys
 import threading
@@ -29,7 +33,9 @@ ASSETS = Path(str(files("mdpreview") / "assets"))
 DEFAULT_PORT = 8060
 FALLBACK_PORTS = 20  # ports tried after a busy default one, before the system picks a free one
 POLL_S = 0.25  # how often the watched files are checked
-KEEPALIVE_S = 15  # a comment on every event stream, so a closed browser is noticed
+KEEPALIVE_S = 15  # a comment on every quiet event stream, so no proxy or browser drops it
+CLOSED_S = 0.5  # how often a quiet event stream checks whether its browser has gone
+GRACE_S = 5  # how long the server waits, once the last browser has gone, before it stops
 OWN = "/_mdpreview/"  # the server's own paths, apart from the files it serves
 TYPES = {".css": "text/css", ".gif": "image/gif", ".jpeg": "image/jpeg", ".jpg": "image/jpeg",
          ".js": "text/javascript", ".pdf": "application/pdf", ".png": "image/png", ".svg": "image/svg+xml",
@@ -70,6 +76,17 @@ class Pages:
         self.lock = threading.Lock()
         self.pages = {}  # markdown path -> (the modification times it was rendered from, html)
         self.listeners = set()  # (page path, queue)
+        self.seen = False  # whether a browser has ever listened
+        self.last = time.monotonic()  # when a browser was last heard from: a request, or a stream that ended
+
+    def heard(self):
+        with self.lock:
+            self.last = time.monotonic()
+
+    def deserted(self, grace):
+        # a browser came, and none has been around for the grace time
+        with self.lock:
+            return self.seen and not self.listeners and time.monotonic() - self.last > grace
 
     def stamp(self, md):
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in [md, *self.options.assets()])
@@ -147,6 +164,7 @@ def handler(pages, main):
             self.wfile.write(data)
 
         def do_GET(self):
+            pages.heard()
             url = urlparse(self.path)
             path = unquote(url.path)
             if path == "/":
@@ -177,20 +195,33 @@ def handler(pages, main):
             listener = (page, queue.Queue())
             with pages.lock:
                 pages.listeners.add(listener)
+                pages.seen = True
             try:
                 self.wfile.write(b": connected\n\n")
                 self.wfile.flush()
+                quiet = time.monotonic()
                 while True:
                     try:
-                        self.wfile.write(f"event: {listener[1].get(timeout=KEEPALIVE_S)}\ndata:\n\n".encode())
+                        self.wfile.write(f"event: {listener[1].get(timeout=CLOSED_S)}\ndata:\n\n".encode())
                     except queue.Empty:
+                        if self.gone():
+                            break
+                        if time.monotonic() - quiet < KEEPALIVE_S:
+                            continue
                         self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
+                    quiet = time.monotonic()
             except (BrokenPipeError, ConnectionResetError):
                 pass
             finally:
                 with pages.lock:
                     pages.listeners.discard(listener)
+                    pages.last = time.monotonic()
+
+        def gone(self):
+            # a browser that closes its stream makes the socket readable, with nothing left to read
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
 
     return Handler
 
@@ -221,6 +252,18 @@ def serve(md, options=None, port=0, fallback=False):
     return server
 
 
+def stop_when_deserted(server, grace=GRACE_S):
+    """Shut the server down once a browser has come and every browser has been gone for the grace time."""
+
+    def watch():
+        while not server.pages.deserted(grace):
+            time.sleep(POLL_S)
+        print("the browser has gone: stopping", flush=True)
+        server.shutdown()
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="mdpreview", description="A live preview of a markdown file, rendered by pandoc, reloaded on every save.")
@@ -228,6 +271,8 @@ def main(argv=None):
     parser.add_argument("--port", type=int,
                         help=f"the port on 127.0.0.1 (default {DEFAULT_PORT}, or a free one if that is taken)")
     parser.add_argument("--open", action="store_true", help="open the page in the default browser")
+    parser.add_argument("--keep-running", action="store_true",
+                        help="keep serving after the last browser showing the page has closed")
     parser.add_argument("--from", dest="source_format", default="gfm",
                         help="pandoc's input format (default gfm)")
     parser.add_argument("--css", type=Path, help="a stylesheet in place of the default one")
@@ -259,10 +304,14 @@ def main(argv=None):
     print(f"previewing {args.file.name} at {url} (Ctrl+C stops)", flush=True)
     if args.open:
         webbrowser.open(url)
+    if not args.keep_running:
+        stop_when_deserted(server)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":
