@@ -46,7 +46,8 @@ uv run --project path/to/mdpreview mdpreview notes.md --open
 python -m mdpreview notes.md   # with src/ on PYTHONPATH
 ```
 
-The page is served at `http://127.0.0.1:8060/notes.html`. Ctrl+C stops the server.
+The page is served at `http://127.0.0.1:8060/notes.html`. If port 8060 is taken, mdpreview takes the
+next free one and prints the URL it serves on. Ctrl+C stops the server.
 
 ## What it does
 
@@ -65,7 +66,7 @@ The page is served at `http://127.0.0.1:8060/notes.html`. Ctrl+C stops the serve
 
 | option | default | what it does |
 | -- | -- | -- |
-| `--port N` | 8060 | the port on 127.0.0.1 |
+| `--port N` | 8060, or the next free port | the port on 127.0.0.1; a port given here must be free |
 | `--open` | | opens the page in your default browser |
 | `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |

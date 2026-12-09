@@ -10,6 +10,7 @@
 """
 
 import argparse
+import errno
 import html
 import queue
 import subprocess
@@ -25,6 +26,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 ASSETS = Path(str(files("mdpreview") / "assets"))
+DEFAULT_PORT = 8060
+FALLBACK_PORTS = 20  # ports tried after a busy default one, before the system picks a free one
 POLL_S = 0.25  # how often the watched files are checked
 KEEPALIVE_S = 15  # a comment on every event stream, so a closed browser is noticed
 OWN = "/_mdpreview/"  # the server's own paths, apart from the files it serves
@@ -192,13 +195,27 @@ def handler(pages, main):
     return Handler
 
 
-def serve(md, options=None, port=0):
-    """A server for the file, its first render done and its files watched; call serve_forever on it."""
+def bind(port, make_handler, fallback=False):
+    """A server on 127.0.0.1:port; with fallback, a busy port moves on to the next ones, then to any free one."""
+    ports = [port, *range(port + 1, port + 1 + FALLBACK_PORTS), 0] if fallback and port else [port]
+    for i, p in enumerate(ports):
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", p), make_handler)
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE or i == len(ports) - 1:
+                raise
+
+
+def serve(md, options=None, port=0, fallback=False):
+    """A server for the file, its first render done and its files watched; call serve_forever on it.
+
+    With fallback, a busy port is not an error: the server takes the next free port instead.
+    """
     md = Path(md).resolve()
     pages = Pages(md.parent, options or Options())
+    server = bind(port, handler(pages, md), fallback)
     pages.get(md)
     threading.Thread(target=pages.watch, daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler(pages, md))
     server.daemon_threads = True
     server.pages = pages
     return server
@@ -208,7 +225,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="mdpreview", description="A live preview of a markdown file, rendered by pandoc, reloaded on every save.")
     parser.add_argument("file", type=Path, help="the markdown file to preview")
-    parser.add_argument("--port", type=int, default=8060, help="the port on 127.0.0.1 (default 8060)")
+    parser.add_argument("--port", type=int,
+                        help=f"the port on 127.0.0.1 (default {DEFAULT_PORT}, or a free one if that is taken)")
     parser.add_argument("--open", action="store_true", help="open the page in the default browser")
     parser.add_argument("--from", dest="source_format", default="gfm",
                         help="pandoc's input format (default gfm)")
@@ -232,10 +250,11 @@ def main(argv=None):
     if missing:
         sys.exit(f"mdpreview: no such file: {missing[0]}")
 
+    port = DEFAULT_PORT if args.port is None else args.port
     try:
-        server = serve(args.file, options, args.port)
+        server = serve(args.file, options, port, fallback=args.port is None)
     except OSError as e:
-        sys.exit(f"mdpreview: cannot serve on port {args.port}: {e.strerror}")
+        sys.exit(f"mdpreview: cannot serve on port {port}: {e.strerror}")
     url = f"http://127.0.0.1:{server.server_address[1]}{server.pages.url(args.file.resolve())}"
     print(f"previewing {args.file.name} at {url} (Ctrl+C stops)", flush=True)
     if args.open:
