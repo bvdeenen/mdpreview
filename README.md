@@ -55,7 +55,7 @@ to keep it serving.
 
 ## What it does
 
-- **Renders** the file with `pandoc -f gfm -t html5 -s --mathjax` to stdout. Nothing is written beside the file.
+- **Renders** the file with `pandoc -f gfm -t html5 -s --mathjax --toc` to stdout. Nothing is written beside the file.
 - **Watches** the file every quarter second. It also watches every sibling `.md` page you open through a link,
   and the stylesheet, Lua filters and included HTML. A changed page is rendered again at once.
 - **Reloads** through a server-sent event. Each page listens for its own changes; a change to the stylesheet, a
@@ -63,6 +63,8 @@ to keep it serving.
 - **Follows links** between pages. The default Lua filter turns `other.md#part` into `other.html#part`, which the
   server renders on demand.
 - **Shows pandoc's errors** in the page itself. The next good render replaces them.
+- **Shows a table of contents** of the headings: a sidebar on a wide window, a box above the text on a narrow
+  one. The section you are reading is marked in it.
 - **Fits wide equations**: a display equation wider than the column is scaled down to fit.
 - **Stays local**: it listens on 127.0.0.1 only, and serves only files under the previewed file's folder.
 
@@ -73,9 +75,11 @@ to keep it serving.
 | `--port N` | 8060, or the next free port | the port on 127.0.0.1; a port given here must be free |
 | `--keep-running` | | keeps serving after the last browser tab has closed |
 | `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
+| `--no-toc` | | leaves out the table of contents |
+| `--toc-depth N` | 3 | the deepest heading level in the table of contents |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
 | `--lua-filter FILE` | the link filter | a pandoc Lua filter; given once or more, it replaces the default |
-| `--include-after-body FILE` | the equation fitting | HTML after the body; given once or more, it replaces the default |
+| `--include-after-body FILE` | the equation fitting, the contents marking | HTML after the body; given once or more, it replaces the default |
 
 To keep the defaults beside your own filter or include, pass the default's file as well: they are in
 `src/mdpreview/assets/`.

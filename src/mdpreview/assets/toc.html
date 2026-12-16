@@ -1,0 +1,36 @@
+<script>
+// The table of contents marks the section being read, and keeps that entry in view in the sidebar.
+(() => {
+  const nav = document.getElementById('TOC');
+  if (!nav) return;
+  const links = new Map();
+  nav.querySelectorAll('a[href^="#"]').forEach(a => {
+    const h = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (h) links.set(h, a);
+  });
+  const heads = [...links.keys()];
+  let current = null;
+  function mark() {
+    // the last heading above the top quarter of the window
+    const line = window.innerHeight / 4;
+    let h = heads[0];
+    for (const x of heads) { if (x.getBoundingClientRect().top <= line) h = x; else break; }
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) h = heads.at(-1);
+    const a = links.get(h);
+    if (a === current) return;
+    current?.classList.remove('active');
+    a?.classList.add('active');
+    current = a;
+    if (a && getComputedStyle(nav).position === 'fixed') {
+      const n = nav.getBoundingClientRect(), r = a.getBoundingClientRect();
+      if (r.top < n.top || r.bottom > n.bottom) nav.scrollTop += r.top - n.top - n.height / 3;
+    }
+  }
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; mark(); }); } };
+  window.addEventListener('scroll', later, { passive: true });
+  window.addEventListener('resize', later);
+  window.addEventListener('load', () => (window.MathJax?.startup?.promise ?? Promise.resolve()).then(mark));
+  mark();
+})();
+</script>

@@ -102,3 +102,18 @@ def test_the_server_stops_once_the_browser_has_gone(tmp_path):
     running.join(timeout=5)  # the browser closed
     server.server_close()
     assert not running.is_alive()
+
+
+def test_the_page_has_a_table_of_contents(site):
+    _, base = site
+    page = get(base + "/other.html")[2]
+    assert '<nav id="TOC"' in page and 'href="#part"' in page
+
+
+def test_the_table_of_contents_can_be_left_out(tmp_path):
+    (tmp_path / "main.md").write_text("# Main\n\n## Part\n")
+    server = serve(tmp_path / "main.md", Options(toc=False))
+    try:
+        assert 'id="TOC"' not in server.pages.get(tmp_path / "main.md")
+    finally:
+        server.server_close()

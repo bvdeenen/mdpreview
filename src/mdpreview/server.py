@@ -62,7 +62,9 @@ class Options:
     source_format: str = "gfm"
     css: Path = ASSETS / "style.css"
     lua_filters: list[Path] = field(default_factory=lambda: [ASSETS / "md-links.lua"])
-    after_body: list[Path] = field(default_factory=lambda: [ASSETS / "fit-math.html"])
+    after_body: list[Path] = field(default_factory=lambda: [ASSETS / "fit-math.html", ASSETS / "toc.html"])
+    toc: bool = True  # a table of contents, shown as a sidebar by the default stylesheet
+    toc_depth: int = 3
 
     def assets(self):
         return [self.css, *self.lua_filters, *self.after_body]
@@ -97,6 +99,7 @@ class Pages:
     def render(self, md):
         o = self.options
         cmd = ["pandoc", "-f", o.source_format, "-t", "html5", "-s", "--mathjax", "-c", OWN + "style.css",
+               *(["--toc", f"--toc-depth={o.toc_depth}"] if o.toc else []),
                *(f"--include-after-body={p}" for p in o.after_body),
                *(f"--lua-filter={p}" for p in o.lua_filters),
                f"--metadata=pagetitle:{md.stem}", str(md)]
@@ -287,12 +290,16 @@ def main(argv=None):
     parser.add_argument("--lua-filter", type=Path, action="append",
                         help="a pandoc Lua filter; given once or more, it replaces the default link filter")
     parser.add_argument("--include-after-body", type=Path, action="append",
-                        help="HTML added after the body; given once or more, it replaces the default math fitting")
+                        help="HTML added after the body; given once or more, it replaces the default math fitting "
+                             "and contents highlighting")
+    parser.add_argument("--no-toc", dest="toc", action="store_false", help="leave out the table of contents")
+    parser.add_argument("--toc-depth", type=int, default=3,
+                        help="the deepest heading level in the table of contents (default 3)")
     args = parser.parse_args(argv)
 
     if not args.file.is_file():
         sys.exit(f"mdpreview: no such file: {args.file}")
-    options = Options(source_format=args.source_format)
+    options = Options(source_format=args.source_format, toc=args.toc, toc_depth=args.toc_depth)
     if args.css:
         options.css = args.css.resolve()
     if args.lua_filter:
