@@ -139,3 +139,18 @@ def test_the_table_of_contents_can_be_left_out(tmp_path):
         assert 'id="TOC"' not in server.pages.get(tmp_path / "main.md")
     finally:
         server.server_close()
+
+
+@pytest.mark.parametrize("flags, shown", [([], False), (["--show-url"], True)])
+def test_the_url_is_printed_only_when_asked(tmp_path, capsys, monkeypatch, flags, shown):
+    from mdpreview import server
+
+    (tmp_path / "main.md").write_text("# Main\n")
+    monkeypatch.setattr(server, "open_browser", lambda url: None)
+    monkeypatch.setattr(server.ThreadingHTTPServer, "serve_forever", lambda self: None)
+    server.main([str(tmp_path / "main.md"), "--port", "0", "--keep-running", *flags])
+    out = capsys.readouterr().out
+    if shown:
+        assert out.startswith("http://127.0.0.1:") and out.rstrip().endswith("/main.html")
+    else:
+        assert out == ""

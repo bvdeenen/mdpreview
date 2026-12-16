@@ -78,7 +78,7 @@ to keep it serving.
 | `--show-url` | | prints the URL of the page on stdout |
 | `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
 | `--no-toc` | | leaves out the table of contents |
-| `--toc-depth N` | 3 | the deepest heading level in the table of contents |
+| `--toc-depth N` | 4 | the deepest heading level in the table of contents |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
 | `--lua-filter FILE` | the link filter | a pandoc Lua filter; given once or more, it replaces the default |
 | `--include-after-body FILE` | the equation fitting, the contents marking | HTML after the body; given once or more, it replaces the default |
