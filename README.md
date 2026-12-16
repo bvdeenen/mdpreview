@@ -66,6 +66,11 @@ to keep it serving.
 - **Shows pandoc's errors** in the page itself, and prints them on stderr. The next good render replaces them.
 - **Shows a table of contents** of the headings: a sidebar on a wide window, a box above the text on a narrow
   one. The section you are reading is marked in it.
+- **Lists the markdown files** under the file's folder in a column of links on the left, with the open page
+  marked. Hidden folders (`.git`, `.venv`), dependency folders (`node_modules`, `vendor`, `site-packages`,
+  `__pycache__`) and any folder holding a Python or conda environment are left out. A file added or removed
+  reloads the pages. On a very wide window it sits left of the table of contents; on a narrower one it is a
+  short scrolling box above the text.
 - **Fits wide equations**: a display equation wider than the column is scaled down to fit.
 - **Stays local**: it listens on 127.0.0.1 only, and serves only files under the previewed file's folder.
 
@@ -78,6 +83,7 @@ to keep it serving.
 | `--show-url` | | prints the URL of the page on stdout |
 | `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
 | `--no-toc` | | leaves out the table of contents |
+| `--no-files` | | leaves out the column of markdown files |
 | `--toc-depth N` | 4 | the deepest heading level in the table of contents |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
 | `--lua-filter FILE` | the link filter | a pandoc Lua filter; given once or more, it replaces the default |

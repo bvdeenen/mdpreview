@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from mdpreview.server import OWN, Options, serve, stop_when_deserted
+from mdpreview.server import OWN, Options, markdown_files, serve, stop_when_deserted
 
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc is not on the PATH")
 
@@ -137,6 +137,52 @@ def test_the_table_of_contents_can_be_left_out(tmp_path):
     server = serve(tmp_path / "main.md", Options(toc=False))
     try:
         assert 'id="TOC"' not in server.pages.get(tmp_path / "main.md")
+    finally:
+        server.server_close()
+
+
+def test_the_markdown_files_are_listed_but_not_those_in_dependencies(tmp_path):
+    for p in ("b.md", "a.md", "notes.txt", "docs/z.md", "docs/deep/y.md", "node_modules/pkg/README.md",
+              ".venv/lib/x.md", "env/pyvenv.cfg", "env/lib/x.md", ".git/x.md", "vendor/v.md"):
+        (tmp_path / p).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / p).write_text("# x\n")
+    assert markdown_files(tmp_path) == ["a.md", "b.md", "docs/z.md", "docs/deep/y.md"]
+
+
+def test_the_page_has_a_column_of_files_with_its_own_marked(site):
+    _, base = site
+    page = get(base + "/vectors/README.html")[2]
+    nav = page[page.index('<nav id="mdfiles"'):]
+    nav = nav[:nav.index("</nav>")]
+    assert page.index('id="mdfiles"') < page.index("<h1")
+    assert 'href="/main.html"' in nav and 'href="/other.html"' in nav
+    assert '<a href="/vectors/README.html" class="active"' in nav
+
+
+def test_a_new_file_reloads_every_page_and_is_listed(site):
+    folder, base = site
+    get(base + "/main.html")
+    heard = {}
+
+    def listen():
+        with urllib.request.urlopen(f"{base}{OWN}events?page=/main.html", timeout=5) as r:
+            r.readline(), r.readline()  # ": connected"
+            heard["line"] = r.readline().decode().strip()
+
+    stream = threading.Thread(target=listen, daemon=True)
+    stream.start()
+    time.sleep(0.3)
+    (folder / "new.md").write_text("# New\n")
+    stream.join(timeout=5)
+    assert heard.get("line") == "event: reload"
+    assert 'href="/new.html"' in get(base + "/main.html")[2]
+
+
+def test_the_file_column_can_be_left_out(site):
+    folder, _ = site
+    server = serve(folder / "main.md", Options(files=False))
+    try:
+        assert 'id="mdfiles"' not in server.pages.with_files(server.pages.get(folder / "main.md"), folder / "main.md")
     finally:
         server.server_close()
 

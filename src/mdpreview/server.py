@@ -6,6 +6,8 @@
   watched. On a change the page is rendered again, and every browser showing it reloads through a server-sent
   event, keeping its scroll position. A change to the stylesheet, a filter or an include reloads every page.
 - A pandoc error is shown in the page itself, and printed on stderr; the next good render replaces it.
+- A column on the left links every markdown file under the folder, leaving out dependency folders such as
+  node_modules and virtual environments. A file added or removed reloads every page.
 - Served on 127.0.0.1 only, and only files under the watched file's folder.
 - Once a browser has connected, the server stops a few seconds after the last one has gone, unless told to keep
   running. A reload or a link to another page reconnects well within that time.
@@ -14,6 +16,7 @@
 import argparse
 import errno
 import html
+import os
 import queue
 import select
 import socket
@@ -27,7 +30,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 ASSETS = Path(str(files("mdpreview") / "assets"))
 DEFAULT_PORT = 8060
@@ -36,10 +39,30 @@ POLL_S = 0.25  # how often the watched files are checked
 KEEPALIVE_S = 15  # a comment on every quiet event stream, so no proxy or browser drops it
 CLOSED_S = 0.5  # how often a quiet event stream checks whether its browser has gone
 GRACE_S = 5  # how long the server waits, once the last browser has gone, before it stops
+FILES_S = 2  # how often the folder is searched for markdown files added or removed
+MAX_FILES = 2000  # the most markdown files listed, so a huge folder stays quick
 OWN = "/_mdpreview/"  # the server's own paths, apart from the files it serves
 TYPES = {".css": "text/css", ".gif": "image/gif", ".jpeg": "image/jpeg", ".jpg": "image/jpeg",
          ".js": "text/javascript", ".pdf": "application/pdf", ".png": "image/png", ".svg": "image/svg+xml",
          ".webp": "image/webp"}
+
+# Folders the file list never enters: dependencies and caches. Hidden folders (.git, .venv, .tox) are left out too,
+# and so is any folder holding a virtual environment, whatever its name.
+SKIP_DIRS = {"node_modules", "bower_components", "jspm_packages", "vendor", "site-packages", "__pycache__",
+             "__pypackages__", "venv", "virtualenv"}
+VENV_MARKS = ("pyvenv.cfg", "conda-meta")
+
+# Keeps the open page's entry in view in the file column, when that column is a sidebar.
+FILES_SCRIPT = """<script>
+(() => {
+  const nav = document.getElementById('mdfiles'), a = nav?.querySelector('a.active');
+  if (a && getComputedStyle(nav).position === 'fixed') {
+    const n = nav.getBoundingClientRect(), r = a.getBoundingClientRect();
+    if (r.top < n.top || r.bottom > n.bottom) nav.scrollTop += r.top - n.top - n.height / 3;
+  }
+})();
+</script>
+"""
 
 # The hook added to every page: reload on an event for this page, and come back to where the reader was. MathJax
 # lays the page out late, so the scroll is restored once it has typeset.
@@ -65,6 +88,8 @@ class Options:
     after_body: list[Path] = field(default_factory=lambda: [ASSETS / "fit-math.html", ASSETS / "toc.html"])
     toc: bool = True  # a table of contents, shown as a sidebar by the default stylesheet
     toc_depth: int = 4
+    files: bool = True  # a column of links to the markdown files under the folder
+
 
     def assets(self):
         return [self.css, *self.lua_filters, *self.after_body]
@@ -80,6 +105,7 @@ class Pages:
         self.listeners = set()  # (page path, queue)
         self.seen = False  # whether a browser has ever listened
         self.last = time.monotonic()  # when a browser was last heard from: a request, or a stream that ended
+        self.files = markdown_files(root) if options.files else []
 
     def heard(self):
         with self.lock:
@@ -141,15 +167,77 @@ class Pages:
                 self.tell(None if now[1:] != stamp[1:] else self.url(md))
 
     def watch(self):
+        searched = time.monotonic()
         while True:
             time.sleep(POLL_S)
             self.check()
+            if self.options.files and time.monotonic() - searched >= FILES_S:
+                searched = time.monotonic()
+                found = markdown_files(self.root)
+                if found != self.files:
+                    self.files = found
+                    self.tell(None)
+
+    def with_files(self, page, md):
+        # the file column, put first in the body; left out when the page is the only one
+        if len(self.files) < 2:
+            return page
+        at = page.find("<body")
+        at = page.find(">", at) + 1 if at >= 0 else 0
+        return page[:at] + "\n" + files_nav(self.files, md.relative_to(self.root).as_posix()) + page[at:]
 
     def tell(self, page):
         with self.lock:
             for wants, q in self.listeners:
                 if page is None or wants == page:
                     q.put("reload")
+
+
+def dependency(folder):
+    """Whether the file list leaves the folder out: hidden, a dependency or cache folder, or a virtual environment."""
+    return (folder.name.startswith(".") or folder.name in SKIP_DIRS
+            or any((folder / mark).exists() for mark in VENV_MARKS))
+
+
+def markdown_files(root):
+    """The markdown files under the folder, as paths relative to it, at most MAX_FILES of them."""
+    found = []
+    for at, dirs, names in os.walk(root):  # symbolic links to folders are not followed
+        folder = Path(at)
+        dirs[:] = [d for d in dirs if not dependency(folder / d)]
+        found += [(folder / n).relative_to(root).as_posix() for n in names if n.endswith(".md")]
+        if len(found) >= MAX_FILES:
+            break
+    return sorted(found[:MAX_FILES], key=lambda p: [*(f"1{d.lower()}" for d in p.split("/")[:-1]),
+                                                   f"0{p.rsplit('/', 1)[-1].lower()}"])
+
+
+def files_nav(paths, current):
+    """The file column: a tree of links, the folders open along the way to the current page, or all when few."""
+    tree = {}
+    for p in paths:
+        *dirs, name = p.split("/")
+        node = tree
+        for d in dirs:
+            node = node.setdefault(d + "/", {})
+        node[name] = p
+    open_all = len(paths) <= 40
+
+    def items(node, prefix):
+        out = []
+        for name, sub in node.items():
+            if isinstance(sub, dict):
+                here = prefix + name
+                opened = " open" if open_all or current.startswith(here) else ""
+                out.append(f'<li class="dir"><details{opened}><summary>{html.escape(name)}</summary>'
+                           f"<ul>{items(sub, here)}</ul></details></li>")
+            else:
+                href = "/" + quote(sub[:-3] + ".html")
+                active = ' class="active" aria-current="page"' if sub == current else ""
+                out.append(f'<li><a href="{html.escape(href)}"{active}>{html.escape(name)}</a></li>')
+        return "".join(out)
+
+    return f'<nav id="mdfiles" aria-label="Markdown files"><ul>{items(tree, "")}</ul></nav>\n{FILES_SCRIPT}'
 
 
 def handler(pages, main):
@@ -179,7 +267,7 @@ def handler(pages, main):
             elif path == OWN + "style.css":
                 self.send(pages.options.css.read_bytes(), "text/css; charset=utf-8")
             elif path.endswith(".html") and (md := self.inside(path[:-5] + ".md")) and md.is_file():
-                self.send(pages.get(md), "text/html; charset=utf-8")
+                self.send(pages.with_files(pages.get(md), md), "text/html; charset=utf-8")
             elif path.endswith(".md") and (md := self.inside(path)) and md.is_file():  # a link the filter missed
                 self.send_response(HTTPStatus.FOUND)
                 self.send_header("Location", pages.url(md) + (f"?{url.query}" if url.query else ""))
@@ -299,11 +387,14 @@ def main(argv=None):
     parser.add_argument("--no-toc", dest="toc", action="store_false", help="leave out the table of contents")
     parser.add_argument("--toc-depth", type=int, default=4,
                         help="the deepest heading level in the table of contents (default 4)")
+    parser.add_argument("--no-files", dest="files", action="store_false",
+                        help="leave out the column of links to the markdown files under the folder")
     args = parser.parse_args(argv)
 
     if not args.file.is_file():
         sys.exit(f"mdpreview: no such file: {args.file}")
-    options = Options(source_format=args.source_format, toc=args.toc, toc_depth=args.toc_depth)
+    options = Options(source_format=args.source_format, toc=args.toc, toc_depth=args.toc_depth,
+                      files=args.files)
     if args.css:
         options.css = args.css.resolve()
     if args.lua_filter:
