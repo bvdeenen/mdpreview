@@ -2,10 +2,10 @@
 
 - The file is rendered by pandoc to a standalone HTML5 page with MathJax. pandoc writes to stdout: nothing is
   written beside the file.
-- The file, every sibling .md page a link has opened, the stylesheet, the Lua filters and the included HTML are
+- The file, every .md page under its folder a link has opened, the stylesheet, the Lua filters and the included HTML are
   watched. On a change the page is rendered again, and every browser showing it reloads through a server-sent
   event, keeping its scroll position. A change to the stylesheet, a filter or an include reloads every page.
-- A pandoc error is shown in the page itself; the next good render replaces it.
+- A pandoc error is shown in the page itself, and printed on stderr; the next good render replaces it.
 - Served on 127.0.0.1 only, and only files under the watched file's folder.
 - Once a browser has connected, the server stops a few seconds after the last one has gone, unless told to keep
   running. A reload or a link to another page reconnects well within that time.
@@ -114,6 +114,7 @@ class Pages:
         return page[:at] + RELOAD + page[at:] if at >= 0 else page + RELOAD
 
     def failed(self, md, why):
+        print(f"mdpreview: pandoc failed on {md.name}: {why.strip()}", file=sys.stderr, flush=True)
         name = html.escape(md.name)
         return (f"<!DOCTYPE html><meta charset='utf-8'><title>{name}: pandoc failed</title>"
                 f"<h1>pandoc failed on {name}</h1><pre>{html.escape(why)}</pre>{RELOAD}")
@@ -137,7 +138,6 @@ class Pages:
             now = self.stamp(md)
             if now != stamp:
                 self.get(md)
-                print(f"{time.strftime('%H:%M:%S')} rendered {md.name}", flush=True)
                 self.tell(None if now[1:] != stamp[1:] else self.url(md))
 
     def watch(self):
@@ -154,7 +154,7 @@ class Pages:
 
 def handler(pages, main):
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):  # quiet: only renders are printed
+        def log_message(self, *args):  # quiet: the server prints nothing
             pass
 
         def send(self, body, kind, status=HTTPStatus.OK):
@@ -180,6 +180,10 @@ def handler(pages, main):
                 self.send(pages.options.css.read_bytes(), "text/css; charset=utf-8")
             elif path.endswith(".html") and (md := self.inside(path[:-5] + ".md")) and md.is_file():
                 self.send(pages.get(md), "text/html; charset=utf-8")
+            elif path.endswith(".md") and (md := self.inside(path)) and md.is_file():  # a link the filter missed
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", pages.url(md) + (f"?{url.query}" if url.query else ""))
+                self.end_headers()
             elif (file := self.inside(path)) and file.is_file():  # an image or another file beside the page
                 self.send(file.read_bytes(), TYPES.get(file.suffix.lower(), "application/octet-stream"))
             else:
@@ -269,7 +273,6 @@ def stop_when_deserted(server, grace=GRACE_S):
     def watch():
         while not server.pages.deserted(grace):
             time.sleep(POLL_S)
-        print("the browser has gone: stopping", flush=True)
         server.shutdown()
 
     threading.Thread(target=watch, daemon=True).start()
@@ -282,6 +285,7 @@ def main(argv=None):
     parser.add_argument("--port", type=int,
                         help=f"the port on 127.0.0.1 (default {DEFAULT_PORT}, or a free one if that is taken)")
     parser.add_argument("--open", action="store_true", help=argparse.SUPPRESS)  # the old flag: now the default
+    parser.add_argument("--show-url", action="store_true", help="print the URL of the page on stdout")
     parser.add_argument("--keep-running", action="store_true",
                         help="keep serving after the last browser showing the page has closed")
     parser.add_argument("--from", dest="source_format", default="gfm",
@@ -316,7 +320,8 @@ def main(argv=None):
     except OSError as e:
         sys.exit(f"mdpreview: cannot serve on port {port}: {e.strerror}")
     url = f"http://127.0.0.1:{server.server_address[1]}{server.pages.url(args.file.resolve())}"
-    print(f"previewing {args.file.name} at {url} (Ctrl+C stops)", flush=True)
+    if args.show_url:
+        print(url, flush=True)
     open_browser(url)
     if not args.keep_running:
         stop_when_deserted(server)

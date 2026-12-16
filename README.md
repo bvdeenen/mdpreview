@@ -47,7 +47,7 @@ python -m mdpreview notes.md   # with src/ on PYTHONPATH
 ```
 
 The page is served at `http://127.0.0.1:8060/notes.html`, and opened in your default browser. If port 8060
-is taken, mdpreview takes the next free one and prints the URL it serves on. Ctrl+C stops the server.
+is taken, mdpreview takes the next free one; the browser opens on that one, and `--show-url` prints its URL. Ctrl+C stops the server.
 
 Once a browser has opened the page, the server also stops by itself a few seconds after the last browser tab
 showing it has closed. A reload or a link to another page reconnects well within that time. Pass `--keep-running`
@@ -56,13 +56,14 @@ to keep it serving.
 ## What it does
 
 - **Renders** the file with `pandoc -f gfm -t html5 -s --mathjax --toc` to stdout. Nothing is written beside the file.
-- **Watches** the file every quarter second. It also watches every sibling `.md` page you open through a link,
+- **Watches** the file every quarter second. It also watches every `.md` page under the file's folder that you open through a link,
   and the stylesheet, Lua filters and included HTML. A changed page is rendered again at once.
 - **Reloads** through a server-sent event. Each page listens for its own changes; a change to the stylesheet, a
   filter or an include reloads every page. The page comes back to where you were reading once MathJax has typeset.
-- **Follows links** between pages. The default Lua filter turns `other.md#part` into `other.html#part`, which the
-  server renders on demand.
-- **Shows pandoc's errors** in the page itself. The next good render replaces them.
+- **Follows links** between pages. The default Lua filter turns `other.md#part` into `other.html#part`, and
+  `vectors/README.md` into `vectors/README.html`; the server renders these on demand. A request for a `.md` file
+  itself, as from a link in raw HTML, is redirected to its rendered page.
+- **Shows pandoc's errors** in the page itself, and prints them on stderr. The next good render replaces them.
 - **Shows a table of contents** of the headings: a sidebar on a wide window, a box above the text on a narrow
   one. The section you are reading is marked in it.
 - **Fits wide equations**: a display equation wider than the column is scaled down to fit.
@@ -74,6 +75,7 @@ to keep it serving.
 | -- | -- | -- |
 | `--port N` | 8060, or the next free port | the port on 127.0.0.1; a port given here must be free |
 | `--keep-running` | | keeps serving after the last browser tab has closed |
+| `--show-url` | | prints the URL of the page on stdout |
 | `--from FORMAT` | `gfm` | pandoc's input format, for example `markdown` or `commonmark_x` |
 | `--no-toc` | | leaves out the table of contents |
 | `--toc-depth N` | 3 | the deepest heading level in the table of contents |

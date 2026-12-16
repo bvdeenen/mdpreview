@@ -18,6 +18,8 @@ pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc i
 def site(tmp_path):
     (tmp_path / "main.md").write_text("# Main\n\nInline $E = mc^2$, and see [the other](other.md#part).\n")
     (tmp_path / "other.md").write_text("# Other\n\n## Part\n")
+    (tmp_path / "vectors").mkdir()
+    (tmp_path / "vectors" / "README.md").write_text("# Vectors\n\nBack to [main](../main.md).\n")
     (tmp_path / "picture.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
     server = serve(tmp_path / "main.md")
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -44,6 +46,24 @@ def test_a_sibling_page_and_a_file_beside_it_are_served(site):
     _, base = site
     assert "<h2 id=\"part\">Part</h2>" in get(base + "/other.html")[2]
     assert get(base + "/picture.svg")[1] == "image/svg+xml"
+
+
+def test_a_page_in_a_subfolder_is_linked_and_served(tmp_path):
+    (tmp_path / "main.md").write_text("[v](vectors/README.md#top) [w](https://example.com/x.md) [u](./u.md?a=1)\n")
+    server = serve(tmp_path / "main.md")
+    try:
+        page = server.pages.get(tmp_path / "main.md")
+    finally:
+        server.server_close()
+    assert 'href="vectors/README.html#top"' in page
+    assert 'href="https://example.com/x.md"' in page and 'href="./u.html?a=1"' in page
+
+
+def test_a_markdown_file_is_redirected_to_its_page(site):
+    _, base = site
+    status, kind, page = get(base + "/vectors/README.md")
+    assert status == 200 and kind.startswith("text/html")
+    assert "<h1" in page and 'href="../main.html"' in page
 
 
 def test_nothing_outside_the_folder_is_served(site):
@@ -78,12 +98,14 @@ def test_a_change_reloads_the_browsers_of_that_page_alone(site):
     assert "Main, edited" in get(base + "/main.html")[2]
 
 
-def test_a_pandoc_error_is_shown_in_the_page(tmp_path):
+def test_a_pandoc_error_is_shown_in_the_page_and_on_stderr(tmp_path, capsys):
     (tmp_path / "main.md").write_text("# Main\n")
     server = serve(tmp_path / "main.md", Options(source_format="no-such-format"))
     page = server.pages.get(tmp_path / "main.md")
     server.server_close()
     assert "pandoc failed" in page and "EventSource" in page
+    out, err = capsys.readouterr()
+    assert out == "" and "pandoc failed on main.md" in err and "Unknown input format" in err
 
 
 def test_the_server_stops_once_the_browser_has_gone(tmp_path):
