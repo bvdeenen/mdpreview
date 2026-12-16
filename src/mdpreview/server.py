@@ -64,7 +64,7 @@ class Options:
     lua_filters: list[Path] = field(default_factory=lambda: [ASSETS / "md-links.lua"])
     after_body: list[Path] = field(default_factory=lambda: [ASSETS / "fit-math.html", ASSETS / "toc.html"])
     toc: bool = True  # a table of contents, shown as a sidebar by the default stylesheet
-    toc_depth: int = 3
+    toc_depth: int = 4
 
     def assets(self):
         return [self.css, *self.lua_filters, *self.after_body]
@@ -293,8 +293,8 @@ def main(argv=None):
                         help="HTML added after the body; given once or more, it replaces the default math fitting "
                              "and contents highlighting")
     parser.add_argument("--no-toc", dest="toc", action="store_false", help="leave out the table of contents")
-    parser.add_argument("--toc-depth", type=int, default=3,
-                        help="the deepest heading level in the table of contents (default 3)")
+    parser.add_argument("--toc-depth", type=int, default=4,
+                        help="the deepest heading level in the table of contents (default 4)")
     args = parser.parse_args(argv)
 
     if not args.file.is_file():
