@@ -4,13 +4,15 @@ A live preview of a markdown file in your browser, rendered by [pandoc](https://
 time you save the file, the page reloads and keeps its scroll position.
 
 It exists for documents heavy with LaTeX math, where most markdown previewers fall short: pandoc parses the
-math, and MathJax typesets it.
+math and writes it as MathML, which the browser typesets itself. The formulas are part of the page's text, so
+the browser's find-in-page works as usual, and nothing is fetched from the internet.
 
 ## Requirements
 
 - Python 3.11 or later. mdpreview uses only the standard library.
 - `pandoc` on your PATH.
-- An internet connection: MathJax loads from its CDN.
+- A browser that renders MathML: Chrome or Edge 109 or later, Firefox, Safari. A math font such as Latin Modern
+  Math or STIX Two Math makes the formulas look their best.
 
 ## Install
 
@@ -55,14 +57,16 @@ to keep it serving.
 
 ## What it does
 
-- **Renders** the file with `pandoc -f gfm -t html5 -s --mathjax --toc` to stdout. Nothing is written beside the file.
+- **Renders** the file with `pandoc -f gfm -t html5 -s --mathml --toc` to stdout. Nothing is written beside the file.
 - **Watches** the file every quarter second. It also watches every `.md` page under the file's folder that you open through a link,
   and the stylesheet, Lua filters and included HTML. A changed page is rendered again at once.
 - **Reloads** through a server-sent event. Each page listens for its own changes; a change to the stylesheet, a
-  filter or an include reloads every page. The page comes back to where you were reading once MathJax has typeset.
+  filter or an include reloads every page. The page comes back to where you were reading once it has loaded.
 - **Follows links** between pages. The default Lua filter turns `other.md#part` into `other.html#part`, and
   `vectors/README.md` into `vectors/README.html`; the server renders these on demand. A request for a `.md` file
   itself, as from a link in raw HTML, is redirected to its rendered page.
+- **Rewrites math commands** that pandoc cannot convert to MathML, such as `\Bigl` and `\rlap`, to ones it can.
+  A formula pandoc still cannot convert is shown as its TeX source.
 - **Shows pandoc's errors** in the page itself, and prints them on stderr. The next good render replaces them.
 - **Shows a table of contents** of the headings: a sidebar on a wide window, a box above the text on a narrow
   one. The section you are reading is marked in it.
@@ -86,7 +90,7 @@ to keep it serving.
 | `--no-files` | | leaves out the column of markdown files |
 | `--toc-depth N` | 4 | the deepest heading level in the table of contents |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
-| `--lua-filter FILE` | the link filter | a pandoc Lua filter; given once or more, it replaces the default |
+| `--lua-filter FILE` | the link and math filters | a pandoc Lua filter; given once or more, it replaces the default |
 | `--include-after-body FILE` | the equation fitting, the contents marking | HTML after the body; given once or more, it replaces the default |
 
 To keep the defaults beside your own filter or include, pass the default's file as well: they are in

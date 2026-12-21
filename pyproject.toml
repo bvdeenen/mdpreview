@@ -8,7 +8,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Bart van Deenen" }]
 dependencies = []
-keywords = ["markdown", "pandoc", "preview", "mathjax", "live-reload"]
+keywords = ["markdown", "pandoc", "preview", "mathml", "live-reload"]
 classifiers = [
     "Environment :: Web Environment",
     "Programming Language :: Python :: 3",

@@ -1,6 +1,6 @@
 """A live preview of a markdown file in the browser, rendered by pandoc, reloaded on every save.
 
-- The file is rendered by pandoc to a standalone HTML5 page with MathJax. pandoc writes to stdout: nothing is
+- The file is rendered by pandoc to a standalone HTML5 page with its math as MathML. pandoc writes to stdout: nothing is
   written beside the file.
 - The file, every .md page under its folder a link has opened, the stylesheet, the Lua filters and the included HTML are
   watched. On a change the page is rendered again, and every browser showing it reloads through a server-sent
@@ -64,13 +64,13 @@ FILES_SCRIPT = """<script>
 </script>
 """
 
-# The hook added to every page: reload on an event for this page, and come back to where the reader was. MathJax
-# lays the page out late, so the scroll is restored once it has typeset.
+# The hook added to every page: reload on an event for this page, and come back to where the reader was, once
+# the page has loaded.
 RELOAD = """<script>
 (() => {
   const page = location.pathname, key = 'mdpreview-scroll:' + page;
   const back = () => { const y = sessionStorage.getItem(key); if (y !== null) window.scrollTo(0, +y); };
-  window.addEventListener('load', () => (window.MathJax?.startup?.promise ?? Promise.resolve()).then(back));
+  window.addEventListener('load', back);
   const events = new EventSource('%sevents?page=' + encodeURIComponent(page));
   events.addEventListener('reload', () => { sessionStorage.setItem(key, window.scrollY); location.reload(); });
 })();
@@ -84,7 +84,7 @@ class Options:
 
     source_format: str = "gfm"
     css: Path = ASSETS / "style.css"
-    lua_filters: list[Path] = field(default_factory=lambda: [ASSETS / "md-links.lua"])
+    lua_filters: list[Path] = field(default_factory=lambda: [ASSETS / "md-links.lua", ASSETS / "math-compat.lua"])
     after_body: list[Path] = field(default_factory=lambda: [ASSETS / "fit-math.html", ASSETS / "toc.html"])
     toc: bool = True  # a table of contents, shown as a sidebar by the default stylesheet
     toc_depth: int = 4
@@ -124,7 +124,7 @@ class Pages:
 
     def render(self, md):
         o = self.options
-        cmd = ["pandoc", "-f", o.source_format, "-t", "html5", "-s", "--mathjax", "-c", OWN + "style.css",
+        cmd = ["pandoc", "-f", o.source_format, "-t", "html5", "-s", "--mathml", "-c", OWN + "style.css",
                *(["--toc", f"--toc-depth={o.toc_depth}"] if o.toc else []),
                *(f"--include-after-body={p}" for p in o.after_body),
                *(f"--lua-filter={p}" for p in o.lua_filters),
@@ -380,7 +380,7 @@ def main(argv=None):
                         help="pandoc's input format (default gfm)")
     parser.add_argument("--css", type=Path, help="a stylesheet in place of the default one")
     parser.add_argument("--lua-filter", type=Path, action="append",
-                        help="a pandoc Lua filter; given once or more, it replaces the default link filter")
+                        help="a pandoc Lua filter; given once or more, it replaces the default link and math filters")
     parser.add_argument("--include-after-body", type=Path, action="append",
                         help="HTML added after the body; given once or more, it replaces the default math fitting "
                              "and contents highlighting")

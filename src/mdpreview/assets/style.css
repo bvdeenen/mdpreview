@@ -14,8 +14,8 @@ table { border-collapse: collapse; margin: 1em 0; font-size: 0.95em; }
 th, td { border: 1px solid var(--rule); padding: 0.3em 0.6em; vertical-align: top; }
 blockquote { margin: 1em 0; padding: 0 1em; border-left: 3px solid var(--rule); color: GrayText; }
 img { max-width: 100%; }
-mjx-container[display="true"] { overflow: visible !important; }
-@media print { body { max-width: none; margin: 0; } table, mjx-container { break-inside: avoid; } }
+math { font-family: "Latin Modern Math", "STIX Two Math", "Cambria Math", "DejaVu Math TeX Gyre", math; }
+@media print { body { max-width: none; margin: 0; } table, math[display="block"] { break-inside: avoid; } }
 
 /* The table of contents and the file column: boxes above the text on a narrow screen, sidebars on the left on a
    wide one. The file column goes left of the contents, and takes the sidebar alone when there are no contents. */

@@ -30,7 +30,7 @@
   const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; mark(); }); } };
   window.addEventListener('scroll', later, { passive: true });
   window.addEventListener('resize', later);
-  window.addEventListener('load', () => (window.MathJax?.startup?.promise ?? Promise.resolve()).then(mark));
+  window.addEventListener('load', mark);
   mark();
 })();
 </script>

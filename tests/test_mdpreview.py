@@ -36,10 +36,19 @@ def test_the_page_has_its_math_its_style_its_link_and_the_hook(site):
     _, base = site
     status, kind, page = get(base + "/")  # redirected to /main.html
     assert status == 200 and kind.startswith("text/html")
-    assert 'class="math inline"' in page and "mathjax" in page.lower()
+    assert '<math display="inline"' in page and "mathjax" not in page.lower()
     assert f'href="{OWN}style.css"' in page and 'href="other.html#part"' in page
     assert "EventSource" in page and page.index("EventSource") < page.index("</body>")
     assert get(base + OWN + "style.css")[1].startswith("text/css")
+
+
+def test_math_commands_pandoc_does_not_know_are_rewritten(tmp_path):
+    (tmp_path / "main.md").write_text("$\\max\\Bigl(a \\bigm| b,\\; \\rlap{c}\\Bigr)$ and $$\\smash{x}$$\n")
+    server = serve(tmp_path / "main.md")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    page = get(f"http://127.0.0.1:{server.server_address[1]}/main.html")[2]
+    server.shutdown()
+    assert page.count("<math ") == 2 and 'class="math' not in page
 
 
 def test_a_sibling_page_and_a_file_beside_it_are_served(site):
