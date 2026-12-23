@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from mdpreview.server import OWN, Options, markdown_files, serve, stop_when_deserted
+from mdpreview.server import OWN, Options, first_title, markdown_files, serve, stop_when_deserted
 
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc is not on the PATH")
 
@@ -100,7 +100,7 @@ def test_a_change_reloads_the_browsers_of_that_page_alone(site):
     for t in threads:
         t.start()
     time.sleep(0.5)
-    (folder / "main.md").write_text("# Main, edited\n")
+    (folder / "main.md").write_text("# Main\n\nMain, edited\n")  # the title is kept: a new one reloads every page
     for t in threads:
         t.join()
     assert heard == {"main.html": "event: reload", "other.html": None}
@@ -166,6 +166,48 @@ def test_the_page_has_a_column_of_files_with_its_own_marked(site):
     assert page.index('id="mdfiles"') < page.index("<h1")
     assert 'href="/main.html"' in nav and 'href="/other.html"' in nav
     assert '<a href="/vectors/README.html" class="active"' in nav
+
+
+@pytest.mark.parametrize("text, title", [
+    ("# Plain\n", "Plain"),
+    ("intro\n\n## Sub\n\n# The `code` and **bold** [link](x.md) #\n# Second\n", "The code and bold link"),
+    ("Underlined\n==========\n", "Underlined"),
+    ("```sh\n# a comment\n```\n\n# Real\n", "Real"),
+    ("#hashtag\n\n## Only a second level\n", None),
+    ("", None),
+])
+def test_the_first_level_1_heading_is_the_title(tmp_path, text, title):
+    (tmp_path / "a.md").write_text(text)
+    assert first_title(tmp_path / "a.md") == title
+
+
+def test_the_file_column_shows_titles_and_names_where_there_is_none(site):
+    folder, base = site
+    (folder / "untitled.md").write_text("no heading\n")
+    time.sleep(2.5)  # the next search of the folder
+    page = get(base + "/main.html")[2]
+    assert '<a href="/other.html" title="other.md">Other</a>' in page
+    assert '<a href="/vectors/README.html" title="README.md">Vectors</a>' in page
+    assert '<a href="/untitled.html">untitled.md</a>' in page
+
+
+def test_a_changed_title_reloads_every_page(site):
+    folder, base = site
+    get(base + "/main.html")
+    heard = {}
+
+    def listen():
+        with urllib.request.urlopen(f"{base}{OWN}events?page=/main.html", timeout=5) as r:
+            r.readline(), r.readline()  # ": connected"
+            heard["line"] = r.readline().decode().strip()
+
+    stream = threading.Thread(target=listen, daemon=True)
+    stream.start()
+    time.sleep(0.3)
+    (folder / "other.md").write_text("# Renamed\n")
+    stream.join(timeout=5)
+    assert heard.get("line") == "event: reload"
+    assert ">Renamed</a>" in get(base + "/main.html")[2]
 
 
 def test_a_new_file_reloads_every_page_and_is_listed(site):

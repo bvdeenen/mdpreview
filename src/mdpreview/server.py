@@ -6,8 +6,9 @@
   watched. On a change the page is rendered again, and every browser showing it reloads through a server-sent
   event, keeping its scroll position. A change to the stylesheet, a filter or an include reloads every page.
 - A pandoc error is shown in the page itself, and printed on stderr; the next good render replaces it.
-- A column on the left links every markdown file under the folder, leaving out dependency folders such as
-  node_modules and virtual environments. A file added or removed reloads every page.
+- A column on the left links every markdown file under the folder, by its first level 1 heading, or by its name
+  when it has none, leaving out dependency folders such as node_modules and virtual environments. A file added
+  or removed, or a title changed, reloads every page.
 - Served on 127.0.0.1 only, and only files under the watched file's folder.
 - Once a browser has connected, the server stops a few seconds after the last one has gone, unless told to keep
   running. A reload or a link to another page reconnects well within that time.
@@ -18,6 +19,7 @@ import errno
 import html
 import os
 import queue
+import re
 import select
 import socket
 import subprocess
@@ -106,6 +108,8 @@ class Pages:
         self.seen = False  # whether a browser has ever listened
         self.last = time.monotonic()  # when a browser was last heard from: a request, or a stream that ended
         self.files = markdown_files(root) if options.files else []
+        self.read = {}  # listed path -> (the modification time its title was read at, title)
+        self.titles = self.find_titles(self.files)  # listed path -> its first level 1 heading, where it has one
 
     def heard(self):
         with self.lock:
@@ -166,6 +170,19 @@ class Pages:
                 self.get(md)
                 self.tell(None if now[1:] != stamp[1:] else self.url(md))
 
+    def find_titles(self, paths):
+        # a file is read again only when it has changed
+        read = {}
+        for p in paths:
+            try:
+                at = (self.root / p).stat().st_mtime_ns
+            except OSError:
+                continue
+            known = self.read.get(p)
+            read[p] = known if known and known[0] == at else (at, first_title(self.root / p))
+        self.read = read
+        return {p: title for p, (_, title) in read.items() if title}
+
     def watch(self):
         searched = time.monotonic()
         while True:
@@ -174,8 +191,9 @@ class Pages:
             if self.options.files and time.monotonic() - searched >= FILES_S:
                 searched = time.monotonic()
                 found = markdown_files(self.root)
-                if found != self.files:
-                    self.files = found
+                titles = self.find_titles(found)
+                if found != self.files or titles != self.titles:
+                    self.files, self.titles = found, titles
                     self.tell(None)
 
     def with_files(self, page, md):
@@ -184,7 +202,7 @@ class Pages:
             return page
         at = page.find("<body")
         at = page.find(">", at) + 1 if at >= 0 else 0
-        return page[:at] + "\n" + files_nav(self.files, md.relative_to(self.root).as_posix()) + page[at:]
+        return page[:at] + "\n" + files_nav(self.files, md.relative_to(self.root).as_posix(), self.titles) + page[at:]
 
     def tell(self, page):
         with self.lock:
@@ -212,8 +230,47 @@ def markdown_files(root):
                                                    f"0{p.rsplit('/', 1)[-1].lower()}"])
 
 
-def files_nav(paths, current):
-    """The file column: a tree of links, the folders open along the way to the current page, or all when few."""
+HEADING = re.compile(r" {0,3}#[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
+UNDERLINE = re.compile(r" {0,3}=+[ \t]*$")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+
+
+def first_title(md):
+    """The text of the file's first level 1 heading, '# Title' or a line underlined with '=', or None."""
+    fence, above = None, ""
+    try:
+        with open(md, encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                line = line.rstrip("\n")
+                if m := FENCE.match(line):  # headings inside a code block are not headings
+                    if fence is None:
+                        fence = m[1]
+                    elif m[1][0] == fence[0] and len(m[1]) >= len(fence) and not line.strip(" `~"):
+                        fence = None
+                    above = ""
+                elif fence is None:
+                    title = m[1] if (m := HEADING.match(line)) else above if UNDERLINE.match(line) else ""
+                    if title := plain(title):
+                        return title
+                    above = "" if line[:1] in ("#", ">") else line.strip()
+    except OSError:
+        pass
+    return None
+
+
+def plain(text):
+    """A heading without its markup: a link as its text, no emphasis marks or code quotes."""
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(\*\*|__|\*|`+)(.+?)\1", r"\2", text)
+    return html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+
+
+def files_nav(paths, current, titles=None):
+    """The file column: a tree of links, the folders open along the way to the current page, or all when few.
+
+    A file is shown by its title where it has one, with its name as the tooltip, and by its name otherwise.
+    """
+    titles = titles or {}
     tree = {}
     for p in paths:
         *dirs, name = p.split("/")
@@ -234,7 +291,9 @@ def files_nav(paths, current):
             else:
                 href = "/" + quote(sub[:-3] + ".html")
                 active = ' class="active" aria-current="page"' if sub == current else ""
-                out.append(f'<li><a href="{html.escape(href)}"{active}>{html.escape(name)}</a></li>')
+                title = titles.get(sub)
+                tip = f' title="{html.escape(name)}"' if title else ""
+                out.append(f'<li><a href="{html.escape(href)}"{active}{tip}>{html.escape(title or name)}</a></li>')
         return "".join(out)
 
     return f'<nav id="mdfiles" aria-label="Markdown files"><ul>{items(tree, "")}</ul></nav>\n{FILES_SCRIPT}'
