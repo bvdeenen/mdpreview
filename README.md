@@ -76,6 +76,10 @@ to keep it serving.
   `__pycache__`) and any folder holding a Python or conda environment are left out. A file added or removed, or
   a title changed, reloads the pages. On a very wide window it sits left of the table of contents; on a narrower one it is a
   short scrolling box above the text.
+- **Shows source line numbers**, with `--line-numbers`: the line of the markdown file each heading, paragraph,
+  list item, code block and table starts at, in the left margin. That lets you point someone else, or an AI
+  reading the markdown, at a place in a long document. A paragraph or a code block of several lines has the
+  number of its first line.
 - **Fits wide equations**: a display equation wider than the column is scaled down to fit.
 - **Stays local**: it listens on 127.0.0.1 only, and serves only files under the previewed file's folder.
 
@@ -90,6 +94,7 @@ to keep it serving.
 | `--no-toc` | | leaves out the table of contents |
 | `--no-files` | | leaves out the column of markdown files |
 | `--toc-depth N` | 4 | the deepest heading level in the table of contents |
+| `--line-numbers` | | shows the markdown file's line numbers in the margin; needs the input format `gfm`, `commonmark` or `commonmark_x` |
 | `--css FILE` | a screen stylesheet, light or dark | your own stylesheet in its place |
 | `--lua-filter FILE` | the link and math filters | a pandoc Lua filter; given once or more, it replaces the default |
 | `--include-after-body FILE` | the equation fitting, the contents marking | HTML after the body; given once or more, it replaces the default |

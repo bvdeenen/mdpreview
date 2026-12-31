@@ -5,6 +5,8 @@
 - The file, every .md page under its folder a link has opened, the stylesheet, the Lua filters and the included HTML are
   watched. On a change the page is rendered again, and every browser showing it reloads through a server-sent
   event, keeping its scroll position. A change to the stylesheet, a filter or an include reloads every page.
+- On request, the line of the markdown file each block starts at is shown in the margin, to point someone else at
+  a place in a long document.
 - A pandoc error is shown in the page itself, and printed on stderr; the next good render replaces it.
 - A column on the left links every markdown file under the folder, by its first level 1 heading, or by its name
   when it has none, leaving out dependency folders such as node_modules and virtual environments. A file added
@@ -43,6 +45,8 @@ CLOSED_S = 0.5  # how often a quiet event stream checks whether its browser has 
 GRACE_S = 5  # how long the server waits, once the last browser has gone, before it stops
 FILES_S = 2  # how often the folder is searched for markdown files added or removed
 MAX_FILES = 2000  # the most markdown files listed, so a huge folder stays quick
+SOURCE_LINES = ASSETS / "source-lines.lua"  # the filter that keeps the line each block starts at
+SOURCEPOS_FORMATS = ("commonmark", "commonmark_x", "gfm")  # the input formats pandoc can tell source lines of
 OWN = "/_mdpreview/"  # the server's own paths, apart from the files it serves
 TYPES = {".css": "text/css", ".gif": "image/gif", ".jpeg": "image/jpeg", ".jpg": "image/jpeg",
          ".js": "text/javascript", ".pdf": "application/pdf", ".png": "image/png", ".svg": "image/svg+xml",
@@ -91,10 +95,14 @@ class Options:
     toc: bool = True  # a table of contents, shown as a sidebar by the default stylesheet
     toc_depth: int = 4
     files: bool = True  # a column of links to the markdown files under the folder
+    line_numbers: bool = False  # the line of the markdown file each block starts at, in the margin
 
+    def filters(self):
+        # the source line filter goes first: the others then see the document without the spans around its words
+        return [*([SOURCE_LINES] if self.line_numbers else []), *self.lua_filters]
 
     def assets(self):
-        return [self.css, *self.lua_filters, *self.after_body]
+        return [self.css, *self.filters(), *self.after_body]
 
 
 class Pages:
@@ -128,10 +136,11 @@ class Pages:
 
     def render(self, md):
         o = self.options
-        cmd = ["pandoc", "-f", o.source_format, "-t", "html5", "-s", "--mathml", "-c", OWN + "style.css",
+        source_format = o.source_format + ("+sourcepos" if o.line_numbers else "")
+        cmd = ["pandoc", "-f", source_format, "-t", "html5", "-s", "--mathml", "-c", OWN + "style.css",
                *(["--toc", f"--toc-depth={o.toc_depth}"] if o.toc else []),
                *(f"--include-after-body={p}" for p in o.after_body),
-               *(f"--lua-filter={p}" for p in o.lua_filters),
+               *(f"--lua-filter={p}" for p in o.filters()),
                f"--metadata=pagetitle:{md.stem}", str(md)]
         try:
             done = subprocess.run(cmd, capture_output=True, text=True)
@@ -448,12 +457,17 @@ def main(argv=None):
                         help="the deepest heading level in the table of contents (default 4)")
     parser.add_argument("--no-files", dest="files", action="store_false",
                         help="leave out the column of links to the markdown files under the folder")
+    parser.add_argument("--line-numbers", action="store_true",
+                        help="show in the margin the line of the markdown file each block starts at")
     args = parser.parse_args(argv)
 
     if not args.file.is_file():
         sys.exit(f"mdpreview: no such file: {args.file}")
     options = Options(source_format=args.source_format, toc=args.toc, toc_depth=args.toc_depth,
-                      files=args.files)
+                      files=args.files, line_numbers=args.line_numbers)
+    if args.line_numbers and re.split(r"[+-]", args.source_format)[0] not in SOURCEPOS_FORMATS:
+        sys.exit(f"mdpreview: --line-numbers needs one of the input formats {', '.join(SOURCEPOS_FORMATS)}: "
+                 f"pandoc cannot tell the source lines of {args.source_format}")
     if args.css:
         options.css = args.css.resolve()
     if args.lua_filter:

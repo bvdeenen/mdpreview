@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from mdpreview.server import OWN, Options, first_title, markdown_files, serve, stop_when_deserted
+from mdpreview.server import OWN, Options, first_title, main, markdown_files, serve, stop_when_deserted
 
 pytestmark = pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc is not on the PATH")
 
@@ -251,3 +251,30 @@ def test_the_url_is_printed_only_when_asked(tmp_path, capsys, monkeypatch, flags
         assert out.startswith("http://127.0.0.1:") and out.rstrip().endswith("/main.html")
     else:
         assert out == ""
+
+
+def test_the_source_lines_are_marked_when_asked(tmp_path):
+    text = "# Main\n\nSome $x^2$ text,\nsee [the other](other.md).\n\n- one\n- two\n\n| a |\n|---|\n| 1 |\n"
+    text += "\n```math\n\\Bigl(a\\Bigr)\n```\n\n$$\nb\n$$\n"
+    (tmp_path / "main.md").write_text(text)
+    pages = {}
+    for numbered in (False, True):
+        server = serve(tmp_path / "main.md", Options(line_numbers=numbered))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        pages[numbered] = get(f"http://127.0.0.1:{server.server_address[1]}/main.html")[2]
+        server.shutdown()
+    page = pages[True]
+    assert "data-line" not in pages[False]
+    assert '<h1 data-line="1" id="main">Main</h1>' in page and '<div data-line="3">\n<p>Some\n<math' in page
+    assert '<li><div data-line="6">\none\n</div></li>' in page and '<div data-line="7">' in page
+    assert '<div data-line="9">\n<table>' in page and page.count('data-line="6"') == 1  # the list has no number
+    assert page.count("<math ") == pages[False].count("<math ") == 3 and "<pre" not in page  # a ```math block too
+    assert '<div data-line="13">\n<p><math display="block"' in page
+    # nothing else of pandoc's source positions is left: no span around every word, and the link is still followed
+    assert "data-pos" not in page and "data-wrapper" not in page and 'href="other.html"' in page
+
+
+def test_line_numbers_need_an_input_format_with_source_positions(tmp_path):
+    (tmp_path / "main.md").write_text("# Main\n")
+    with pytest.raises(SystemExit, match="--line-numbers needs one of the input formats"):
+        main([str(tmp_path / "main.md"), "--line-numbers", "--from", "markdown"])
